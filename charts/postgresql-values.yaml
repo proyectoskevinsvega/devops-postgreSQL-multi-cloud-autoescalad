@@ -1,0 +1,319 @@
+# Configuración de Helm para PostgreSQL en AKS
+# Basado en el chart de Bitnami PostgreSQL
+
+# Configuración global
+global:
+  postgresql:
+    auth:
+      postgresPassword: "postgrespassword"
+      username: "postgres"
+      password: "postgrespassword"
+      database: "appdb"
+    primary:
+      persistence:
+        enabled: true
+        size: 20Gi
+        storageClass: "managed-csi-premium"
+        accessModes:
+          - ReadWriteOnce
+    metrics:
+      enabled: true
+      serviceMonitor:
+        enabled: true
+        namespace: monitoring
+
+# Configuración del primary
+primary:
+  enabled: true
+  name: postgresql
+  service:
+    type: ClusterIP
+    ports:
+      postgresql: 5432
+    annotations:
+      service.beta.kubernetes.io/azure-load-balancer-internal: "true"
+  
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: "managed-csi-premium"
+    accessModes:
+      - ReadWriteOnce
+    annotations:
+      volume.beta.kubernetes.io/storage-class: "managed-csi-premium"
+  
+  resources:
+    requests:
+      memory: "1Gi"
+      cpu: "500m"
+    limits:
+      memory: "2Gi"
+      cpu: "1000m"
+  
+  nodeSelector:
+    postgresql: "true"
+  
+  tolerations:
+    - key: "postgresql"
+      operator: "Equal"
+      value: "true"
+      effect: "NoSchedule"
+  
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+        - matchExpressions:
+          - key: postgresql
+            operator: In
+            values:
+            - "true"
+  
+  # Configuración de PostgreSQL
+  postgresqlConfiguration: |
+    # Configuración de memoria
+    shared_buffers = 256MB
+    effective_cache_size = 1GB
+    work_mem = 4MB
+    maintenance_work_mem = 64MB
+    
+    # Configuración de conexiones
+    max_connections = 100
+    max_prepared_transactions = 0
+    
+    # Configuración de logging
+    log_destination = 'stderr'
+    logging_collector = on
+    log_directory = 'pg_log'
+    log_filename = 'postgresql-%Y-%m-%d_%H%M%S.log'
+    log_rotation_age = 1d
+    log_rotation_size = 0
+    log_min_duration_statement = 1000
+    log_line_prefix = '%t [%p]: [%l-1] user=%u,db=%d,app=%a,client=%h '
+    log_checkpoints = on
+    log_connections = on
+    log_disconnections = on
+    log_lock_waits = on
+    log_temp_files = 0
+    
+    # Configuración de WAL
+    wal_level = replica
+    max_wal_senders = 3
+    max_replication_slots = 3
+    hot_standby = on
+    
+    # Configuración de autovacuum
+    autovacuum = on
+    autovacuum_max_workers = 3
+    autovacuum_naptime = 1min
+    autovacuum_vacuum_threshold = 50
+    autovacuum_analyze_threshold = 50
+    autovacuum_vacuum_scale_factor = 0.1
+    autovacuum_analyze_scale_factor = 0.05
+    
+    # Configuración de checkpoints
+    checkpoint_completion_target = 0.9
+    wal_buffers = 16MB
+    checkpoint_timeout = 5min
+    max_wal_size = 1GB
+    min_wal_size = 80MB
+    
+    # Configuración de timeouts
+    statement_timeout = 0
+    lock_timeout = 0
+    idle_in_transaction_session_timeout = 0
+    
+    # Configuración de seguridad
+    ssl = on
+    ssl_cert_file = 'server.crt'
+    ssl_key_file = 'server.key'
+    
+    # Configuración de estadísticas
+    track_activities = on
+    track_counts = on
+    track_io_timing = on
+    track_functions = 'pl'
+    
+    # Configuración de extensiones
+    shared_preload_libraries = 'pg_stat_statements'
+    
+    # Configuración de locale
+    lc_messages = 'en_US.utf8'
+    lc_monetary = 'en_US.utf8'
+    lc_numeric = 'en_US.utf8'
+    lc_time = 'en_US.utf8'
+    
+    # Configuración de timezone
+    timezone = 'UTC'
+    
+    # Configuración de archivo de configuración adicional
+    include_dir = '/opt/bitnami/postgresql/conf/conf.d/'
+  
+  # Configuración de inicialización
+  initdb:
+    scripts:
+      init.sql: |
+        -- Crear usuario de aplicación
+        CREATE USER appuser WITH PASSWORD 'appuserpassword';
+        
+        -- Crear base de datos de aplicación
+        CREATE DATABASE appdb OWNER appuser;
+        
+        -- Conceder permisos
+        GRANT ALL PRIVILEGES ON DATABASE appdb TO appuser;
+        
+        -- Conectar a la base de datos de aplicación
+        \c appdb;
+        
+        -- Crear esquema de aplicación
+        CREATE SCHEMA IF NOT EXISTS app_schema;
+        
+        -- Conceder permisos en el esquema
+        GRANT ALL ON SCHEMA app_schema TO appuser;
+        GRANT ALL ON ALL TABLES IN SCHEMA app_schema TO appuser;
+        GRANT ALL ON ALL SEQUENCES IN SCHEMA app_schema TO appuser;
+        
+        -- Configurar búsqueda de esquemas
+        ALTER DATABASE appdb SET search_path TO app_schema, public;
+        
+        -- Crear tabla de ejemplo
+        CREATE TABLE IF NOT EXISTS app_schema.users (
+            id SERIAL PRIMARY KEY,
+            username VARCHAR(50) UNIQUE NOT NULL,
+            email VARCHAR(100) UNIQUE NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        
+        -- Insertar datos de ejemplo
+        INSERT INTO app_schema.users (username, email) VALUES 
+            ('admin', 'admin@example.com'),
+            ('user1', 'user1@example.com'),
+            ('user2', 'user2@example.com')
+        ON CONFLICT (username) DO NOTHING;
+        
+        -- Crear índices
+        CREATE INDEX IF NOT EXISTS idx_users_username ON app_schema.users(username);
+        CREATE INDEX IF NOT EXISTS idx_users_email ON app_schema.users(email);
+        CREATE INDEX IF NOT EXISTS idx_users_created_at ON app_schema.users(created_at);
+        
+        -- Configurar extensiones útiles
+        CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+        CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+        CREATE EXTENSION IF NOT EXISTS "pg_stat_statements";
+        
+        -- Configurar estadísticas
+        ALTER SYSTEM SET track_activities = on;
+        ALTER SYSTEM SET track_counts = on;
+        ALTER SYSTEM SET track_io_timing = on;
+        ALTER SYSTEM SET track_functions = 'pl';
+        
+        -- Recargar configuración
+        SELECT pg_reload_conf();
+
+# Configuración de réplicas (opcional)
+readReplicas:
+  enabled: false
+  replicaCount: 2
+  name: postgresql-read
+  service:
+    type: ClusterIP
+    ports:
+      postgresql: 5432
+  
+  persistence:
+    enabled: true
+    size: 20Gi
+    storageClass: "managed-csi-premium"
+    accessModes:
+      - ReadWriteOnce
+  
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "250m"
+    limits:
+      memory: "1Gi"
+      cpu: "500m"
+
+# Configuración de métricas
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    namespace: monitoring
+    interval: 30s
+    scrapeTimeout: 10s
+    labels:
+      app: postgresql
+      component: metrics
+  
+  resources:
+    requests:
+      memory: "128Mi"
+      cpu: "100m"
+    limits:
+      memory: "256Mi"
+      cpu: "200m"
+
+# Configuración de backup
+backup:
+  enabled: true
+  name: postgresql-backup
+  schedule: "0 2 * * *"  # Diario a las 2 AM
+  retention: "7d"
+  resources:
+    requests:
+      memory: "256Mi"
+      cpu: "100m"
+    limits:
+      memory: "512Mi"
+      cpu: "200m"
+
+# Configuración de seguridad
+securityContext:
+  enabled: true
+  fsGroup: 1001
+  runAsUser: 1001
+  runAsGroup: 1001
+  runAsNonRoot: true
+
+# Configuración de red
+networkPolicy:
+  enabled: true
+  allowExternal: false
+  ingressRules: []
+  egressRules: []
+
+# Configuración de service account
+serviceAccount:
+  create: true
+  name: postgresql-sa
+  annotations: {}
+
+# Configuración de RBAC
+rbac:
+  create: true
+  rules: []
+
+# Configuración de tolerations
+tolerations:
+  - key: "postgresql"
+    operator: "Equal"
+    value: "true"
+    effect: "NoSchedule"
+
+# Configuración de node selector
+nodeSelector:
+  postgresql: "true"
+
+# Configuración de affinity
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+      - matchExpressions:
+        - key: postgresql
+          operator: In
+          values:
+          - "true"

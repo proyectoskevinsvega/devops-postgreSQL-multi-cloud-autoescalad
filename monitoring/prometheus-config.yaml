@@ -1,0 +1,265 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-postgresql-config
+  namespace: monitoring
+  labels:
+    app: prometheus
+    component: config
+data:
+  prometheus.yml: |
+    global:
+      scrape_interval: 15s
+      evaluation_interval: 15s
+      external_labels:
+        cluster: 'aks-postgresql-cluster'
+        environment: 'production'
+
+    rule_files:
+      - "/etc/prometheus/rules/*.yml"
+
+    scrape_configs:
+      # Prometheus self-monitoring
+      - job_name: 'prometheus'
+        static_configs:
+          - targets: ['localhost:9090']
+
+      # Kubernetes API server
+      - job_name: 'kubernetes-apiservers'
+        kubernetes_sd_configs:
+          - role: endpoints
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: default;kubernetes;https
+
+      # Kubernetes nodes
+      - job_name: 'kubernetes-nodes'
+        kubernetes_sd_configs:
+          - role: node
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        relabel_configs:
+          - action: labelmap
+            regex: __meta_kubernetes_node_label_(.+)
+
+      # Kubernetes pods
+      - job_name: 'kubernetes-pods'
+        kubernetes_sd_configs:
+          - role: pod
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_scrape]
+            action: keep
+            regex: true
+          - source_labels: [__meta_kubernetes_pod_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_pod_annotation_prometheus_io_port]
+            action: replace
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+            target_label: __address__
+          - action: labelmap
+            regex: __meta_kubernetes_pod_label_(.+)
+          - source_labels: [__meta_kubernetes_namespace]
+            action: replace
+            target_label: kubernetes_namespace
+          - source_labels: [__meta_kubernetes_pod_name]
+            action: replace
+            target_label: kubernetes_pod_name
+
+      # PostgreSQL metrics
+      - job_name: 'postgresql'
+        kubernetes_sd_configs:
+          - role: endpoints
+            namespaces:
+              names:
+                - postgresql
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_service_name]
+            action: keep
+            regex: postgresql.*
+          - source_labels: [__meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: metrics
+        metric_relabel_configs:
+          - source_labels: [__name__]
+            regex: 'pg_.*'
+            action: keep
+
+      # Node Exporter
+      - job_name: 'node-exporter'
+        kubernetes_sd_configs:
+          - role: endpoints
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_service_name]
+            action: keep
+            regex: node-exporter
+          - source_labels: [__meta_kubernetes_endpoint_port_name]
+            action: keep
+            regex: metrics
+
+      # cAdvisor
+      - job_name: 'cadvisor'
+        kubernetes_sd_configs:
+          - role: node
+        scheme: https
+        tls_config:
+          ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        relabel_configs:
+          - action: labelmap
+            regex: __meta_kubernetes_node_label_(.+)
+          - target_label: __address__
+            replacement: kubernetes.default.svc:443
+          - source_labels: [__meta_kubernetes_node_name]
+            regex: (.+)
+            target_label: __metrics_path__
+            replacement: /api/v1/nodes/${1}/proxy/metrics/cadvisor
+
+      # Kubernetes service discovery
+      - job_name: 'kubernetes-service-endpoints'
+        kubernetes_sd_configs:
+          - role: endpoints
+        relabel_configs:
+          - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_scrape]
+            action: keep
+            regex: true
+          - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_scheme]
+            action: replace
+            target_label: __scheme__
+            regex: (https?)
+          - source_labels: [__meta_kubernetes_service_annotation_prometheus_io_path]
+            action: replace
+            target_label: __metrics_path__
+            regex: (.+)
+          - source_labels: [__address__, __meta_kubernetes_service_annotation_prometheus_io_port]
+            action: replace
+            target_label: __address__
+            regex: ([^:]+)(?::\d+)?;(\d+)
+            replacement: $1:$2
+          - action: labelmap
+            regex: __meta_kubernetes_service_label_(.+)
+          - source_labels: [__meta_kubernetes_namespace]
+            action: replace
+            target_label: kubernetes_namespace
+          - source_labels: [__meta_kubernetes_service_name]
+            action: replace
+            target_label: kubernetes_name
+
+    alerting:
+      alertmanagers:
+        - static_configs:
+            - targets:
+              - alertmanager:9093
+
+  postgresql-rules.yml: |
+    groups:
+      - name: postgresql
+        rules:
+          # PostgreSQL está abajo
+          - alert: PostgreSQLDown
+            expr: up{job="postgresql"} == 0
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "PostgreSQL está abajo"
+              description: "PostgreSQL ha estado abajo por más de 1 minuto"
+
+          # PostgreSQL conexiones altas
+          - alert: PostgreSQLHighConnections
+            expr: pg_stat_database_numbackends / pg_settings_max_connections > 0.8
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "PostgreSQL conexiones altas"
+              description: "PostgreSQL está usando más del 80% de las conexiones máximas"
+
+          # PostgreSQL espacio en disco bajo
+          - alert: PostgreSQLLowDiskSpace
+            expr: (pg_database_size_bytes / 1024 / 1024 / 1024) > 80
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "PostgreSQL espacio en disco bajo"
+              description: "PostgreSQL está usando más de 80GB de espacio en disco"
+
+          # PostgreSQL queries lentas
+          - alert: PostgreSQLSlowQueries
+            expr: rate(pg_stat_database_tup_returned[5m]) < 100
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "PostgreSQL queries lentas"
+              description: "PostgreSQL está procesando menos de 100 tuplas por segundo"
+
+          # PostgreSQL locks
+          - alert: PostgreSQLLocks
+            expr: pg_locks_count > 100
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "PostgreSQL locks altos"
+              description: "PostgreSQL tiene más de 100 locks activos"
+
+          # PostgreSQL deadlocks
+          - alert: PostgreSQLDeadlocks
+            expr: rate(pg_stat_database_deadlocks[5m]) > 0
+            for: 1m
+            labels:
+              severity: critical
+            annotations:
+              summary: "PostgreSQL deadlocks detectados"
+              description: "PostgreSQL está experimentando deadlocks"
+
+          # PostgreSQL replicación lag
+          - alert: PostgreSQLReplicationLag
+            expr: pg_replication_lag_seconds > 60
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "PostgreSQL replicación lag alto"
+              description: "PostgreSQL tiene un lag de replicación de más de 60 segundos"
+
+          # PostgreSQL cache hit ratio bajo
+          - alert: PostgreSQLLowCacheHitRatio
+            expr: (pg_stat_database_blks_hit / (pg_stat_database_blks_hit + pg_stat_database_blks_read)) < 0.9
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "PostgreSQL cache hit ratio bajo"
+              description: "PostgreSQL tiene un cache hit ratio menor al 90%"
+
+          # PostgreSQL transacciones largas
+          - alert: PostgreSQLLongTransactions
+            expr: pg_stat_activity_max_tx_duration > 300
+            for: 5m
+            labels:
+              severity: warning
+            annotations:
+              summary: "PostgreSQL transacciones largas"
+              description: "PostgreSQL tiene transacciones que duran más de 5 minutos"
+
+          # PostgreSQL conexiones inactivas
+          - alert: PostgreSQLIdleConnections
+            expr: pg_stat_activity_idle_connections > 50
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: "PostgreSQL conexiones inactivas"
+              description: "PostgreSQL tiene más de 50 conexiones inactivas"

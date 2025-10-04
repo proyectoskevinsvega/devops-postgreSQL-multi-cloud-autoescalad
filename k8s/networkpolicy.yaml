@@ -1,0 +1,72 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgresql-network-policy
+  namespace: postgresql
+  labels:
+    app: postgresql
+    component: networkpolicy
+spec:
+  podSelector:
+    matchLabels:
+      app: postgresql
+  policyTypes:
+  - Ingress
+  - Egress
+  ingress:
+  # Permitir tráfico desde el namespace de aplicaciones
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: applications
+    ports:
+    - protocol: TCP
+      port: 5432
+  # Permitir tráfico desde el namespace de monitoreo
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: monitoring
+    ports:
+    - protocol: TCP
+      port: 5432
+  # Permitir tráfico desde el namespace de kube-system (para operadores)
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          name: kube-system
+    ports:
+    - protocol: TCP
+      port: 5432
+  # Permitir tráfico interno entre pods de PostgreSQL
+  - from:
+    - podSelector:
+        matchLabels:
+          app: postgresql
+    ports:
+    - protocol: TCP
+      port: 5432
+  egress:
+  # Permitir tráfico DNS
+  - to: []
+    ports:
+    - protocol: UDP
+      port: 53
+  # Permitir tráfico HTTPS para actualizaciones
+  - to: []
+    ports:
+    - protocol: TCP
+      port: 443
+  # Permitir tráfico HTTP para health checks
+  - to: []
+    ports:
+    - protocol: TCP
+      port: 80
+  # Permitir tráfico interno entre pods de PostgreSQL
+  - to:
+    - podSelector:
+        matchLabels:
+          app: postgresql
+    ports:
+    - protocol: TCP
+      port: 5432

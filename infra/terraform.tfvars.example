@@ -1,0 +1,55 @@
+# Configuración de ejemplo para PostgreSQL en AKS
+# Copia este archivo como terraform.tfvars y modifica los valores según tus necesidades
+
+# Configuración básica
+resource_group_name = "rg-aks-postgresql-prod"
+location           = "West Europe"
+cluster_name       = "aks-postgresql-cluster-prod"
+
+# Versión de Kubernetes
+kubernetes_version = "1.28"
+
+# Configuración de nodos del sistema
+system_node_vm_size = "Standard_D2s_v3"
+system_node_count   = 1
+
+# Configuración de nodos para PostgreSQL
+enable_postgresql_nodes = true
+postgresql_node_vm_size = "Standard_D4s_v3"
+postgresql_node_count   = 2
+postgresql_min_nodes    = 1
+postgresql_max_nodes    = 5
+
+# Configuración de red
+network_plugin = "azure"
+
+# Configuración de autoescalado
+enable_auto_scaling = true
+min_nodes             = 1
+max_nodes           = 15
+
+# Configuración de monitoreo
+enable_monitoring = true
+enable_acr        = true
+
+# Configuración de Azure Database for PostgreSQL (opcional)
+enable_azure_postgresql = false
+postgresql_version      = "15"
+postgresql_sku_name     = "GP_Standard_D2s_v3"
+postgresql_storage_mb   = 32768
+postgresql_backup_retention_days = 7
+postgresql_zone         = "1"
+postgresql_high_availability_mode = "Disabled"
+postgresql_admin_username = "postgresadmin"
+postgresql_admin_password = "PostgreSQLAdmin123!"
+postgresql_database_name = "appdb"
+
+# Tags personalizados
+tags = {
+  Environment = "Production"
+  Project     = "PostgreSQL-Cluster"
+  ManagedBy   = "Terraform"
+  Owner       = "DevOps Team"
+  CostCenter  = "IT-Infrastructure"
+  Application = "PostgreSQL"
+}
